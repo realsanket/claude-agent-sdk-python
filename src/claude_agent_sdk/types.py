@@ -1322,6 +1322,9 @@ class SandboxCredentialsConfig(TypedDict, total=False):
     """Credentials to hide from sandboxed commands.
 
     Attributes:
+        preset: "standard" keeps sandboxed commands from reading well-known
+            credential stores, such as ~/.ssh and ~/.aws; "none" turns that
+            off. Needs Claude Code 2.1.341 or later. Default: "standard"
         files: Credential files or directories to protect.
         envVars: Environment variables to protect.
         allowPlaintextInject: Allow the real value to be sent over plain HTTP.
@@ -1331,6 +1334,7 @@ class SandboxCredentialsConfig(TypedDict, total=False):
         sigv4: How to handle AWS requests the proxy cannot re-sign.
     """
 
+    preset: Literal["standard", "none"]
     files: list[SandboxCredentialFileEntry]
     envVars: list[SandboxCredentialEnvVarEntry]
     allowPlaintextInject: bool
@@ -2849,6 +2853,23 @@ class ClaudeAgentOptions:
     SDK's ``forwardSubagentText``.
     """
 
+    tool_aliases: dict[str, str] | None = None
+    """Redirect tool names Claude emits to other tools before name resolution.
+
+    When Claude emits a ``tool_use`` whose name is a key of this map, Claude
+    Code runs the mapped tool instead. A host that runs its own shell through
+    an SDK MCP tool can pass ``{"Bash": "mcp__workspace__bash"}`` so a ``Bash``
+    call (for example one a skill document told Claude to make) reaches the
+    host's tool instead of failing as unknown. The redirect is single-hop.
+
+    An alias changes how a call is *resolved*, not what Claude is *offered*:
+    the request still lists the target tool under its own name, and hooks and
+    ``can_use_tool`` see the target's name. It complements ``disallowed_tools``
+    and ``tools`` and does not replace them. Sent in the ``initialize``
+    request as ``toolAliases``; a Claude Code version that predates it ignores
+    the field. Matches the TypeScript SDK's ``toolAliases``.
+    """
+
     verbatim_prompts: bool = False
     """Deliver every prompt to Claude as written.
 
@@ -3013,16 +3034,30 @@ class ClaudeAgentOptions:
     ``network.tlsTerminate`` are replaced whole. Some values from
     ``settings`` are dropped when this option would otherwise lose its
     effect: ``filesystem.disabled: true``, when this option sets
-    ``filesystem`` or any ``credentials.files`` entry but not
-    ``filesystem.disabled``; and ``network.httpProxyPort`` or
+    ``filesystem``, any ``credentials.files`` entry or
+    ``credentials.preset: "standard"``, but not
+    ``filesystem.disabled``; a ``filesystem.allowRead`` path at or
+    inside one in this option's ``filesystem.denyRead``, unless this option
+    sets ``allowRead``; and ``network.httpProxyPort`` or
     ``network.socksProxyPort``, when this option sets
     ``network.allowedDomains`` (even an empty list), a non-empty
     ``network.deniedDomains`` or ``network.strictAllowlist: true``, but
-    not that port.
+    not that port. To keep a dropped ``allowRead`` path readable, list it in
+    this option's ``allowRead``. A wildcard entry is also dropped if it could
+    match something there, except a trailing ``/**``, which counts as the
+    folder. Links are not followed, and wildcards in ``denyRead`` are not
+    expanded.
 
     With this option set, ``extra_args["settings"]`` is used in place of
     ``settings`` when ``settings`` is unset, and is never sent as a second
     ``--settings`` flag, which would replace the merged value.
+
+    When the settings come from a file, that file is added to
+    ``filesystem.denyWrite`` and gets an Edit ask rule, unless the options or the
+    file start the session in ``bypassPermissions`` mode. The file's relative
+    sandbox paths, and its ``Read(/path)`` and ``Edit(/path)`` rules, start from
+    the file's folder. Those that allow access are dropped when this option lists
+    any ``filesystem.denyRead`` path.
 
     See https://docs.anthropic.com/en/docs/claude-code/settings#sandbox-settings.
     """
